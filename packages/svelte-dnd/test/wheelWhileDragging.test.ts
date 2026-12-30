@@ -98,7 +98,7 @@ describe("wheel scrolling while dragging", () => {
             one.dispatchEvent(mouse("mousedown", 50, 75));
             window.dispatchEvent(mouse("mousemove", 50, 81));
             for (let i = 0; i < 30 && !(one.isConnected && one.style.display === "none"); i++) await nextFrame();
-            window.dispatchEvent(mouse("mousemove", 50, 175));
+            window.dispatchEvent(mouse("mousemove", 50, 180));
             await vi.waitFor(
                 () => expect(shadowIndex(), "the shadow item is under the pointer before the wheel").to.equal(3),
                 { timeout: 2000 },
@@ -107,13 +107,13 @@ describe("wheel scrolling while dragging", () => {
             document
                 .getElementById(DRAGGED_ELEMENT_ID)!
                 .dispatchEvent(
-                    new WheelEvent("wheel", { deltaY: 50, clientX: 50, clientY: 175, bubbles: true, cancelable: true }),
+                    new WheelEvent("wheel", { deltaY: 50, clientX: 50, clientY: 180, bubbles: true, cancelable: true }),
                 );
             expect(scroller.scrollTop, "the wheel scrolled the container").to.equal(50);
             await vi.waitFor(
                 () =>
                     expect(shadowIndex(), "the shadow item follows the items under the still pointer").to.equal(
-                        indexUnder(175),
+                        indexUnder(180),
                     ),
                 { timeout: 2000 },
             );

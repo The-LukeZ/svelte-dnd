@@ -1,5 +1,4 @@
-import { findWouldBeIndex, resetIndexesCache } from "../src/helpers/listUtil";
-import { getAbsoluteRectNoTransforms, getScrollClips } from "../src/helpers/intersection";
+import { findWouldBeIndex } from "../src/helpers/listUtil";
 
 const DEPTH = 10;
 const ITEM_COUNT = 200;
@@ -40,11 +39,10 @@ describe("findWouldBeIndex in a long list", () => {
     });
     afterEach(() => {
         vi.restoreAllMocks();
-        resetIndexesCache();
         root.remove();
     });
 
-    it("measures the scroll clips of the items once per call, not once per item", () => {
+    it("does not walk the ancestors again for each item", () => {
         scroller.scrollTop = scroller.scrollHeight;
         const last = zone.children[ITEM_COUNT - 1] as HTMLElement;
         const lastRect = last.getBoundingClientRect();
@@ -53,19 +51,9 @@ describe("findWouldBeIndex in a long list", () => {
 
         expect(findWouldBeIndex(point, zone)).to.deep.equal({ index: ITEM_COUNT - 1, isProximityBased: false });
 
-        // one style read per item for its transform, plus the ancestor walks for the zone and the items, which do not
+        // one style read per item for its transform, plus the ancestor walk for the zone, which does not
         // grow with the number of items. Walking the ancestors again for each item would take about ITEM_COUNT * DEPTH.
         expect(spy.mock.calls.length).to.be.below(ITEM_COUNT + 4 * DEPTH);
-    });
-
-    it("measures each item the same with shared clips as without them", () => {
-        scroller.scrollTop = 1000;
-        scroller.scrollLeft = 40;
-        const clips = getScrollClips(zone);
-        expect(clips.length, "the scroller clips the items").to.equal(1);
-        for (const child of Array.from(zone.children) as HTMLElement[]) {
-            expect(getAbsoluteRectNoTransforms(child, clips)).to.deep.equal(getAbsoluteRectNoTransforms(child));
-        }
     });
 
     it("finds the item under a point in the visible part of a scrolled list", () => {

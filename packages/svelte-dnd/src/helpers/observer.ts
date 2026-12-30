@@ -1,4 +1,4 @@
-import { findWouldBeIndex, resetIndexesCache } from "./listUtil";
+import { findWouldBeIndex } from "./listUtil";
 import { isElementOffDocument, type Point } from "./intersection";
 import type { MultiScroller } from "./multiScroller";
 import {
@@ -12,7 +12,6 @@ import { clearTimeoutIn, getDepth, getWindowOf, setTimeoutIn } from "./util";
 import { printDebug } from "../constants";
 
 const INTERVAL_MS = 200;
-const TOLERANCE_PX = 10;
 let next: ReturnType<typeof setTimeoutIn> | undefined;
 // The observation in progress. A consider handler can end the drag in the middle of an observation tick, for example by
 // removing the drag's window, and the tick must not carry on with a drag that has ended.
@@ -25,6 +24,8 @@ let markCurrentObservationScrolled: (() => void) | undefined;
 /**
  * Tracks the dragged elements and performs the side effects when it is dragged over a drop zone (basically dispatching custom-events scrolling)
  * @param getReferencePoint - Function that returns the reference point for detection (cursor or element center)
+ * @param canDropInto - whether a zone accepts the dragged element now. It is asked on every tick, because the answer can
+ * change mid-drag. A zone that does not is passed over, so a zone around it can take the element.
  */
 export function observe(
     draggedEl: HTMLElement,
@@ -32,6 +33,7 @@ export function observe(
     intervalMs: number | undefined = INTERVAL_MS,
     multiScroller: MultiScroller,
     getReferencePoint: () => Point,
+    canDropInto: (dz: HTMLElement) => boolean,
 ): void {
     // initialization
     let lastDropZoneFound: HTMLElement | undefined;
@@ -39,6 +41,7 @@ export function observe(
     let lastIsDraggedInADropZone = false;
     let lastCentrePositionOfDragged: Point | undefined;
     let isScrolledElsewhere = false;
+    let lastCandidates: HTMLElement[] = [];
     const win = getWindowOf(draggedEl);
     const observation = {};
     currentObservation = observation;
@@ -65,12 +68,17 @@ export function observe(
         // a scroll moves the items under a pointer that stays still, so it is decided like an auto scroll
         const scrolled = multiScroller.multiScrollIfNeeded() || isScrolledElsewhere;
         isScrolledElsewhere = false;
-        // we only want to make a new decision after the element was moved a bit to prevent flickering
+        const candidates = dropZonesFromDeepToShallow.filter(canDropInto);
+        const candidatesChanged =
+            candidates.length !== lastCandidates.length || candidates.some((dz, i) => dz !== lastCandidates[i]);
+        lastCandidates = candidates;
+        // nothing to decide again while the element stays where it is. A small move counts: it can cross an item's middle.
         if (
             !scrolled &&
+            !candidatesChanged &&
             lastCentrePositionOfDragged &&
-            Math.abs(lastCentrePositionOfDragged.x - referencePoint.x) < TOLERANCE_PX &&
-            Math.abs(lastCentrePositionOfDragged.y - referencePoint.y) < TOLERANCE_PX
+            lastCentrePositionOfDragged.x === referencePoint.x &&
+            lastCentrePositionOfDragged.y === referencePoint.y
         ) {
             next = setTimeoutIn(win, andNow, intervalMs);
             return;
@@ -84,8 +92,7 @@ export function observe(
         lastCentrePositionOfDragged = referencePoint;
         // this is a simple algorithm, potential improvement: first look at lastDropZoneFound
         let isDraggedInADropZone = false;
-        for (const dz of dropZonesFromDeepToShallow) {
-            if (scrolled) resetIndexesCache();
+        for (const dz of candidates) {
             const indexObj = findWouldBeIndex(referencePoint, dz);
             if (indexObj === null) {
                 // it is not inside
@@ -99,6 +106,7 @@ export function observe(
                 if (currentObservation !== observation) return;
                 dispatchDraggedElementEnteredContainer(dz, indexObj, draggedEl);
                 lastDropZoneFound = dz;
+                lastIndexFound = index;
             } else if (index !== lastIndexFound) {
                 dispatchDraggedElementIsOverIndex(dz, indexObj, draggedEl);
                 lastIndexFound = index;
@@ -129,7 +137,6 @@ export function unobserve(): void {
     markCurrentObservationScrolled = undefined;
     clearTimeoutIn(next);
     next = undefined;
-    resetIndexesCache();
 }
 
 /**

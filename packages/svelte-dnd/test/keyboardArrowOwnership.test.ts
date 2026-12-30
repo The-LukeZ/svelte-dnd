@@ -3,7 +3,7 @@ import type { DndEvent } from "../src/types";
 import { setAriaStrings } from "../src/helpers/aria";
 import { attachHandle, createHandleZone } from "../src/wrappers/withDragHandles";
 import type { WindowWithGlobals } from "../src/helpers/util";
-import { alertText, createFrame, createList, failOnListenerErrors, key } from "./helpers/otherWindow";
+import { alertText, createFrame, createList, failOnListenerErrors, key, mouse } from "./helpers/otherWindow";
 
 failOnListenerErrors();
 
@@ -164,6 +164,74 @@ describe("keyboard arrow ownership", () => {
             expect(source.names()).to.deep.equal(["a", "b", "c"]);
             expect(source.events).to.have.length(1);
             expect(alertText(document)).to.equal(announcement);
+        });
+    });
+
+    describe("a <button> drag handle", () => {
+        function setup() {
+            const zone = document.createElement("div");
+            const item = document.createElement("div");
+            const handle = document.createElement("button");
+            const control = document.createElement("button");
+            handle.style.padding = "10px";
+            item.append(handle, control);
+            zone.append(item);
+            document.body.appendChild(zone);
+            const triggers: string[] = [];
+            const zoneAction = createHandleZone(zone, {
+                items: [{ id: "a" }],
+                dropAnimationDisabled: true,
+                onconsider: (e) => triggers.push(e.info.trigger),
+            });
+            const detachHandle = attachHandle(handle);
+            cleanups.push(() => {
+                zoneAction.destroy();
+                detachHandle();
+                zone.remove();
+            });
+            return { handle, control, triggers };
+        }
+
+        [" ", "Enter"].forEach((k) => {
+            it(`starts a drag with ${JSON.stringify(k)}`, () => {
+                const { handle, triggers } = setup();
+                handle.focus();
+                expect(press(handle, k).defaultPrevented).to.equal(true);
+                expect(triggers).to.deep.equal([TRIGGERS.DRAG_STARTED]);
+                key(window, "Escape");
+            });
+        });
+
+        it("starts a drag when the pointer is pressed on its padding", () => {
+            const { handle, triggers } = setup();
+            const { left, top } = handle.getBoundingClientRect();
+            handle.dispatchEvent(mouse(window, "mousedown", left + 2, top + 2));
+            window.dispatchEvent(mouse(window, "mousemove", left + 2, top + 12));
+            window.dispatchEvent(mouse(window, "mouseup", left + 2, top + 12));
+            expect(triggers).to.include(TRIGGERS.DRAG_STARTED);
+        });
+
+        it("leaves another button in the item alone", () => {
+            const { handle, control, triggers } = setup();
+            expect(press(control, " ").defaultPrevented).to.equal(false);
+            expect(triggers).to.deep.equal([]);
+            // during a drag the items listen to keys
+            press(handle, " ");
+            expect(press(control, " ").defaultPrevented, "mid-drag").to.equal(false);
+            expect(triggers).to.deep.equal([TRIGGERS.DRAG_STARTED]);
+            key(window, "Escape");
+        });
+    });
+
+    ["button", "input"].forEach((kind) => {
+        it(`leaves the trigger keys to a nested <${kind}> in a zone without handles`, () => {
+            const source = list(document, { label: "Source", names: ["a", "b"] });
+            const control = document.createElement(kind);
+            source.element("a").appendChild(control);
+            control.focus();
+            expect(press(control, " ").defaultPrevented).to.equal(false);
+            expect(press(control, "Enter").defaultPrevented).to.equal(false);
+            expect(source.events).to.deep.equal([]);
         });
     });
 

@@ -48,7 +48,7 @@ export interface Options<T extends object = Item> {
     morphDisabled?: boolean;
     /**
      * Stops the zone from accepting items dragged from other zones. Its own items can still be dragged and dropped
-     * within it.
+     * within it. A zone around it can still take the item when both have the same `type`.
      * @default false
      */
     dropFromOthersDisabled?: boolean;

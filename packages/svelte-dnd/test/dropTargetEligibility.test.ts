@@ -1,6 +1,6 @@
 import { TRIGGERS } from "../src/constants";
 import type { Options } from "../src/types";
-import { alertText, createFrame, createList, failOnListenerErrors, key, mouse } from "./helpers/otherWindow";
+import { alertText, createFrame, createList, failOnListenerErrors, key, mouse, sleepIn } from "./helpers/otherWindow";
 import type { NamedItem } from "./helpers/otherWindow";
 
 failOnListenerErrors();
@@ -189,6 +189,131 @@ describe("drop-target eligibility", () => {
             expect(target.zone.style.border).not.to.equal("");
             update(target, { dropFromOthersDisabled: true, dropTargetStyle: { border: "solid 3px red" } });
             expect(target.zone.style.border).to.equal("");
+        });
+    });
+
+    describe("a dropFromOthersDisabled zone under the pointer", () => {
+        const pointer = { dropAnimationDisabled: true, useCursorForDetection: true };
+        function board(dropFromOthersDisabled = true) {
+            const outer = list(document, { label: "Outer", names: ["o"], style: { width: "200px" }, ...pointer });
+            const nested = list(document, { label: "Nested", names: ["n"], ...pointer, dropFromOthersDisabled });
+            outer.element("o").style.height = "200px";
+            outer.element("o").appendChild(nested.zone);
+            return { outer, nested };
+        }
+        /** Lets a test disable the zone later. Call it before the zone gets its first event. */
+        function disableLater({ action }: ReturnType<typeof createList>): () => void {
+            const { update: updateAction } = action;
+            let lastOptions: Options<NamedItem>;
+            let dropFromOthersDisabled = false;
+            action.update = (options) => {
+                lastOptions = options;
+                updateAction({ ...options, dropFromOthersDisabled });
+            };
+            return () => {
+                dropFromOthersDisabled = true;
+                action.update(lastOptions);
+            };
+        }
+        const pointOn = (el: HTMLElement): [number, number] => {
+            const { left, top } = el.getBoundingClientRect();
+            return [left + 10, top + 10];
+        };
+        async function pickUp(el: HTMLElement): Promise<void> {
+            const [x, y] = pointOn(el);
+            el.dispatchEvent(mouse(window, "mousedown", x, y));
+            cleanups.push(() => window.dispatchEvent(mouse(window, "mouseup", x, y)));
+            window.dispatchEvent(mouse(window, "mousemove", x, y + 5));
+            await sleepIn(window, 60);
+        }
+        async function hover(...point: [number, number]): Promise<void> {
+            window.dispatchEvent(mouse(window, "mousemove", ...point));
+            await sleepIn(window, 100);
+        }
+        const drop = () => window.dispatchEvent(mouse(window, "mouseup", 0, 0));
+
+        it("leaves the item to the surrounding zone", async () => {
+            const source = list(document, { label: "Source", names: ["a", "s"], ...pointer });
+            const { outer, nested } = board();
+            await pickUp(source.element("a"));
+            await hover(...pointOn(nested.element("n")));
+            drop();
+            expect(outer.names()).to.have.members(["o", "a"]);
+            expect(source.names()).to.deep.equal(["s"]);
+            expect(nested.events).to.deep.equal([]);
+        });
+
+        it("still takes its own item back from the surrounding zone", async () => {
+            const { outer, nested } = board();
+            await pickUp(nested.element("n"));
+            await hover(150, outer.zone.getBoundingClientRect().top + 20);
+            expect(outer.names(), "over the surrounding zone").to.include("n");
+            await hover(...pointOn(nested.zone));
+            drop();
+            expect(nested.names()).to.deep.equal(["n"]);
+            expect(outer.names()).to.deep.equal(["o"]);
+        });
+
+        it("sends the item back to its origin without a surrounding zone", async () => {
+            const source = list(document, { label: "Source", names: ["a", "s"], ...pointer });
+            const target = list(document, { label: "Target", names: ["b"], ...pointer, dropFromOthersDisabled: true });
+            await pickUp(source.element("a"));
+            await hover(...pointOn(target.element("b")));
+            drop();
+            expect(source.names()).to.deep.equal(["a", "s"]);
+            expect(source.triggers[source.triggers.length - 1]).to.equal(TRIGGERS.DROPPED_OUTSIDE_OF_ANY);
+            expect(target.events).to.deep.equal([]);
+        });
+
+        [true, false].forEach((surrounded) => {
+            it(`hands over an item it holds when it gets disabled under a still pointer (${surrounded ? "nested" : "not nested"})`, async () => {
+                const source = list(document, { label: "Source", names: ["a", "s"], ...pointer });
+                const { outer, nested } = surrounded
+                    ? board(false)
+                    : { outer: undefined, nested: list(document, { label: "Target", names: ["n"], ...pointer }) };
+                const disable = disableLater(nested);
+                await pickUp(source.element("a"));
+                await hover(...pointOn(nested.element("n")));
+                expect(nested.names(), "before it is disabled").to.include("a");
+                disable();
+                await sleepIn(window, 100);
+                expect(nested.names(), "after it is disabled").to.deep.equal(["n"]);
+                drop();
+                expect(nested.names()).to.deep.equal(["n"]);
+                if (outer) {
+                    expect(outer.names()).to.have.members(["o", "a"]);
+                    expect(source.names()).to.deep.equal(["s"]);
+                } else {
+                    expect(source.names()).to.deep.equal(["a", "s"]);
+                }
+            });
+        });
+
+        it("does not miss a small move over the middle of an item", async () => {
+            const source = list(document, { label: "Source", names: ["a", "tall"], ...pointer });
+            const tall = source.element("tall");
+            tall.style.height = "300px";
+            await pickUp(source.element("a"));
+            const { left, top } = tall.getBoundingClientRect();
+            await hover(left + 10, top + 147);
+            expect(source.names()).to.deep.equal(["a", "tall"]);
+            await hover(left + 10, top + 153);
+            expect(source.names()).to.deep.equal(["tall", "a"]);
+        });
+
+        it("moves within a zone to the index the item had in the zone before", async () => {
+            const source = list(document, { label: "Source", names: ["a", "s"], ...pointer });
+            const target = list(document, { label: "Target", names: ["b", "c"], ...pointer });
+            await pickUp(source.element("a"));
+            const b = target.element("b").getBoundingClientRect();
+            // index 1 of the source, then index 0 and index 1 of the target
+            await hover(b.left + 10, b.top - 5);
+            expect(source.names()).to.deep.equal(["s", "a"]);
+            await hover(b.left + 10, b.top + 5);
+            expect(target.names()).to.deep.equal(["a", "b", "c"]);
+            const moved = target.element("b").getBoundingClientRect();
+            await hover(moved.left + 10, moved.bottom - 5);
+            expect(target.names()).to.deep.equal(["b", "a", "c"]);
         });
     });
 

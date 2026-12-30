@@ -1,55 +1,113 @@
 import {
+    findCenter,
     getAbsoluteRectNoTransforms,
-    getScrollClips,
+    getBoundingRectNoTransforms,
     isPointInsideRect,
-    calcDistanceFromPointToCenter,
     type Point,
     type Rect,
 } from "./intersection";
-import { printDebug, SHADOW_ELEMENT_ATTRIBUTE_NAME } from "../constants";
-
-let dzToShadowIndexToRect: Map<HTMLElement, Map<number, Rect>>;
-
-/**
- * Resets the cache that allows for smarter "would be index" resolution. Should be called after every drag operation
- */
-export function resetIndexesCache(): void {
-    printDebug(() => "resetting indexes cache");
-    dzToShadowIndexToRect = new Map();
-}
-resetIndexesCache();
-
-/**
- * Caches the coordinates of the shadow element when it's in a certain index in a certain dropzone.
- * Helpful in order to determine "would be index" more effectively
- * @return the shadow element index
- */
-function cacheShadowRect(dz: HTMLElement): number | undefined {
-    const shadowElIndex = Array.from(dz.children).findIndex((child) =>
-        child.getAttribute(SHADOW_ELEMENT_ATTRIBUTE_NAME),
-    );
-    if (shadowElIndex >= 0) {
-        if (!dzToShadowIndexToRect.has(dz)) {
-            dzToShadowIndexToRect.set(dz, new Map());
-        }
-        // the dz children are HTMLElements
-        dzToShadowIndexToRect
-            .get(dz)!
-            .set(shadowElIndex, getAbsoluteRectNoTransforms(dz.children[shadowElIndex] as HTMLElement)); // has(dz) is ensured above
-        return shadowElIndex;
-    }
-    return undefined;
-}
+import { SHADOW_ELEMENT_ATTRIBUTE_NAME } from "../constants";
+import { getWindowOf } from "./util";
 
 export type Index = {
     /** the would be index */
     index: number;
-    /** false if the element is actually over the index, true if it is not over it but this index is the closest */
+    /** false if the element is actually over an item, true if it is not over any but this index is the closest */
     isProximityBased: boolean;
 };
 
+type Axis = "x" | "y";
+/** A child of the zone. Only items are compared with the point, the shadow element and the phantom just take up space. */
+type Slot = { rect: Rect; center: Point; isItem: boolean };
+/** Slots that follow each other along the main axis: a row, or a column */
+type Line = { slots: Slot[]; start: number; end: number };
+
 /**
- * Find the index for the dragged element in the list it is dragged over
+ * The absolute rect without transforms. It is not clipped by scroll containers, so the middle of an item that is partly
+ * scrolled out of view is the middle of the whole item.
+ */
+function getSlot(el: HTMLElement, isItem: boolean): Slot {
+    const { top, bottom, left, right } = getBoundingRectNoTransforms(el, false);
+    const { scrollX, scrollY } = getWindowOf(el);
+    const rect = { top: top + scrollY, bottom: bottom + scrollY, left: left + scrollX, right: right + scrollX };
+    return { rect, center: findCenter(rect), isItem };
+}
+
+const startOf = (rect: Rect, axis: Axis): number => (axis === "x" ? rect.left : rect.top);
+const endOf = (rect: Rect, axis: Axis): number => (axis === "x" ? rect.right : rect.bottom);
+
+/** Whether the middle of one range is inside the other, which tolerates items that overlap a little */
+function areAligned(startA: number, endA: number, startB: number, endB: number): boolean {
+    const middleA = (startA + endA) / 2;
+    const middleB = (startB + endB) / 2;
+    return (middleA >= startB && middleA < endB) || (middleB >= startA && middleB < endA);
+}
+
+function areSideBySide({ rect: a, center: centerA }: Slot, { rect: b, center: centerB }: Slot): boolean {
+    if (!areAligned(a.top, a.bottom, b.top, b.bottom)) return false;
+    return (
+        !areAligned(a.left, a.right, b.left, b.right) ||
+        Math.abs(centerA.x - centerB.x) > Math.abs(centerA.y - centerB.y)
+    );
+}
+
+/**
+ * Works out from the positions how the children flow, so it covers flex, grid, floats and inline items alike.
+ * @returns the axis the items follow each other on, and 1 when they go right or down, -1 when they go left or up
+ */
+function findFlow(slots: Slot[]): { axis: Axis; direction: 1 | -1 } {
+    for (let i = 1; i < slots.length; i++) {
+        if (areSideBySide(slots[i - 1], slots[i])) {
+            return { axis: "x", direction: slots[i].center.x < slots[i - 1].center.x ? -1 : 1 };
+        }
+    }
+    return { axis: "y", direction: slots.length > 1 && slots[1].center.y < slots[0].center.y ? -1 : 1 };
+}
+
+/** Splits the slots into the rows, or the columns, they wrap into. A list that does not wrap is one line. */
+function splitIntoLines(slots: Slot[], axis: Axis, direction: 1 | -1): Line[] {
+    const crossAxis = axis === "x" ? "y" : "x";
+    const lines: Line[] = [];
+    slots.forEach((slot, i) => {
+        const line = lines[lines.length - 1];
+        const start = startOf(slot.rect, crossAxis);
+        const end = endOf(slot.rect, crossAxis);
+        // Items of one column can be aligned to different sides, so a new column shows by going back to its beginning
+        const continuesLine =
+            line &&
+            (axis === "x"
+                ? areAligned(line.start, line.end, start, end)
+                : (slot.center.y - slots[i - 1].center.y) * direction >= 0);
+        if (continuesLine) {
+            line.slots.push(slot);
+            line.start = Math.min(line.start, start);
+            line.end = Math.max(line.end, end);
+        } else {
+            lines.push({ slots: [slot], start, end });
+        }
+    });
+    return lines;
+}
+
+/**
+ * Measures the slot an additional item would take at the end. In a wrapping layout that can be a new row, which no child
+ * shows. It is an invisible clone of the last child that is removed at once (same task, so no paint).
+ */
+function measurePhantomSlot(collectionBelowEl: HTMLElement): Slot {
+    // the zone has children, which are HTMLElements. A shallow clone is enough for the size.
+    const phantom = collectionBelowEl.children[collectionBelowEl.children.length - 1].cloneNode(false) as HTMLElement;
+    phantom.style.visibility = "hidden";
+    phantom.style.pointerEvents = "none";
+    collectionBelowEl.appendChild(phantom);
+    const slot = getSlot(phantom, false);
+    collectionBelowEl.removeChild(phantom);
+    return slot;
+}
+
+/**
+ * Find the index for the dragged element in the list it is dragged over: how many items it comes after. It comes after
+ * an item once the reference point is past the item's middle. When the items wrap, the closest row is found first and
+ * the middles are compared within it.
  * @param referencePoint - The reference point for detection (cursor position or element center)
  * @returns if the element is over the container the Index object otherwise null
  */
@@ -59,76 +117,31 @@ export function findWouldBeIndex(referencePoint: Point, collectionBelowEl: HTMLE
         return null;
     }
 
-    const children = collectionBelowEl.children;
+    // the dz children are HTMLElements
+    const children = Array.from(collectionBelowEl.children) as HTMLElement[];
     // the container is empty, floating element should be the first
     if (children.length === 0) {
         return { index: 0, isProximityBased: true };
     }
-    const shadowElIndex = cacheShadowRect(collectionBelowEl);
-
-    // The children share their ancestors, so their scroll clips are measured once here and not again for each child.
-    // That keeps the cost per child to its own rect and style, which matters for long lists.
-    const childClips = getScrollClips(collectionBelowEl);
-    // the search could be more efficient but keeping it simple for now
-    // a possible improvement: pass in the lastIndex it was found in and check there first, then expand from there
-    for (let i = 0; i < children.length; i++) {
-        const childRect = getAbsoluteRectNoTransforms(children[i] as HTMLElement, childClips); // the dz children are HTMLElements
-        if (isPointInsideRect(referencePoint, childRect)) {
-            const cachedShadowRect =
-                dzToShadowIndexToRect.has(collectionBelowEl) && dzToShadowIndexToRect.get(collectionBelowEl)!.get(i); // has() is checked first
-            // the cached rect only matters while the shadow element is in this zone, otherwise the cache is stale (#4)
-            if (cachedShadowRect && shadowElIndex !== undefined) {
-                if (!isPointInsideRect(referencePoint, cachedShadowRect)) {
-                    // The point is past every item between the shadow element and child i, so the shadow element
-                    // moves next to child i, without taking its place yet (isaacHagoel/svelte-dnd-action#310)
-                    if (i > shadowElIndex + 1) return { index: i - 1, isProximityBased: false };
-                    if (i < shadowElIndex - 1) return { index: i + 1, isProximityBased: false };
-                    return { index: shadowElIndex, isProximityBased: false };
-                }
-            }
-            return { index: i, isProximityBased: false };
-        }
-    }
-    // this can happen if there is space around the children so the floating element has
-    //entered the container but not any of the children, in this case we will find the nearest child
-    let minDistanceSoFar = Number.MAX_VALUE;
-    let indexOfMin: number | undefined = undefined;
-    // we are checking all of them because we don't know whether we are dealing with a horizontal or vertical container and where the floating element entered from
-    for (let i = 0; i < children.length; i++) {
-        const distance = calcDistanceFromPointToCenter(referencePoint, children[i]);
-        if (distance < minDistanceSoFar) {
-            minDistanceSoFar = distance;
-            indexOfMin = i;
-        }
+    const slots = children.map((child) => getSlot(child, !child.getAttribute(SHADOW_ELEMENT_ATTRIBUTE_NAME)));
+    const isProximityBased = !slots.some(({ rect }) => isPointInsideRect(referencePoint, rect));
+    // The shadow element already takes up the additional slot. Without it, the slot matters when the point is over no
+    // item, and it shows which way a single item flows.
+    if (slots.every(({ isItem }) => isItem) && (isProximityBased || slots.length === 1)) {
+        slots.push(measurePhantomSlot(collectionBelowEl));
     }
 
-    // -------- Phantom slot check --------
-    // Regardless of layout (simple vertical list, flex-wrap, grid, floats …) the
-    // visually closest drop target can be *after* the current last **real** child.
-    // In simple layouts the would be index from the existing children would always be the last index
-    // but in more complex layouts (flex-wrap, grid, floats …) it can be any index.
-    // The problem is we can't predict where an additional element would be rendered in the general case,
-    // We therefore create a temporary, invisible clone of that last element, let
-    // the browser position it, measure the distance, and remove it immediately
-    // (same task → no paint).  This leaves `children` back in its original state
-    // before we exit the function, so existing index-caching logic and shadow-
-    // element bookkeeping continue to work unchanged.
-    if (children.length > 0) {
-        const originalLen = children.length; // before we append the phantom
-        const template = children[originalLen - 1];
-        const phantom = template.cloneNode(false) as HTMLElement; // shallow clone is enough for size, the template is an HTMLElement
-        phantom.style.visibility = "hidden";
-        phantom.style.pointerEvents = "none";
-        collectionBelowEl.appendChild(phantom);
+    const { axis, direction } = findFlow(slots);
+    const lines = splitIntoLines(slots, axis, direction);
+    const crossPosition = axis === "x" ? referencePoint.y : referencePoint.x;
+    const distances = lines.map(({ start, end }) => Math.max(start - crossPosition, crossPosition - end, 0));
+    const closestLine = distances.indexOf(Math.min(...distances));
 
-        const phantomDistance = calcDistanceFromPointToCenter(referencePoint, phantom);
-        if (phantomDistance < minDistanceSoFar) {
-            indexOfMin = originalLen; // index of phantom slot in original list
+    let index = 0;
+    lines.slice(0, closestLine + 1).forEach((line, i) => {
+        for (const { center, isItem } of line.slots) {
+            if (isItem && (i < closestLine || (referencePoint[axis] - center[axis]) * direction > 0)) index++;
         }
-
-        collectionBelowEl.removeChild(phantom);
-    }
-
-    // children is not empty here and the distances are numbers, so the loop above sets indexOfMin
-    return { index: indexOfMin!, isProximityBased: true };
+    });
+    return { index, isProximityBased };
 }

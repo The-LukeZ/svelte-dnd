@@ -1,3 +1,4 @@
+import { boundDragHandles } from "./helpers/boundDragHandles";
 import {
     decrementActiveDropZoneCount,
     incrementActiveDropZoneCount,
@@ -420,7 +421,9 @@ export function dndzone(node: HTMLElement, options: Options): { update(newOption
                     ((e.target as HTMLElement & { disabled?: boolean }).disabled !== undefined ||
                         (e.target as HTMLElement & { href?: string }).href ||
                         (e.target as HTMLElement).isContentEditable) &&
-                    !allDragTargets.has(e.target as HTMLElement)
+                    !allDragTargets.has(e.target as HTMLElement) &&
+                    // a drag handle can be such an element itself, for example a button
+                    !boundDragHandles.has(e.target!)
                 ) {
                     return;
                 }

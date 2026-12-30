@@ -19,24 +19,17 @@ export type BoundingRect = Rect & { x?: number; y?: number; width?: number; heig
 type VisibleRect = Rect & { width: number; height: number };
 
 /** A scrollable ancestor that can clip an element, with its rect and the axes it scrolls on */
-export type ScrollClip = { rect: DOMRect; clipsY: boolean; clipsX: boolean };
+type ScrollClip = { rect: DOMRect; clipsY: boolean; clipsX: boolean };
 
 // This is based off https://stackoverflow.com/questions/27745438/how-to-compute-getboundingclientrect-without-considering-transforms/57876601#57876601
 // It removes the transforms that are potentially applied by the flip animations
 /**
  * Gets the bounding rect but removes transforms (ex: flip animation)
  * @param onlyVisible - use the visible rect defaults to true
- * @param clips - the scroll clips of the element's ancestors, as getScrollClips(el.parentElement) returns them. They
- * are measured when left out. Siblings share their ancestors, so a caller that measures many siblings measures the
- * clips once and passes them to each call.
  */
-export function getBoundingRectNoTransforms(
-    el: HTMLElement,
-    onlyVisible = true,
-    clips?: readonly ScrollClip[],
-): BoundingRect {
+export function getBoundingRectNoTransforms(el: HTMLElement, onlyVisible = true): BoundingRect {
     let ta: string[];
-    const rect = onlyVisible ? getVisibleRectRecursive(el, clips) : el.getBoundingClientRect();
+    const rect = onlyVisible ? getVisibleRectRecursive(el) : el.getBoundingClientRect();
     const style = getWindowOf(el).getComputedStyle(el);
     const tx = style.transform;
 
@@ -80,10 +73,9 @@ export function getBoundingRectNoTransforms(
 
 /**
  * Gets the absolute bounding rect (accounts for the window's scroll position and removes transforms)
- * @param clips - the scroll clips of the element's ancestors, see getBoundingRectNoTransforms
  */
-export function getAbsoluteRectNoTransforms(el: HTMLElement, clips?: readonly ScrollClip[]): Rect {
-    const rect = getBoundingRectNoTransforms(el, true, clips);
+export function getAbsoluteRectNoTransforms(el: HTMLElement): Rect {
+    const rect = getBoundingRectNoTransforms(el);
     const win = getWindowOf(el);
     return {
         top: rect.top + win.scrollY,
@@ -117,10 +109,6 @@ export function findCenter(rect: Rect): Point {
     };
 }
 
-function calcDistance(pointA: Point, pointB: Point): number {
-    return Math.sqrt(Math.pow(pointA.x - pointB.x, 2) + Math.pow(pointA.y - pointB.y, 2));
-}
-
 export function isPointInsideRect(point: Point, rect: Rect): boolean {
     return point.y <= rect.bottom && point.y >= rect.top && point.x >= rect.left && point.x <= rect.right;
 }
@@ -130,15 +118,6 @@ export function isPointInsideRect(point: Point, rect: Rect): boolean {
  */
 export function findCenterOfElement(el: HTMLElement): Point {
     return findCenter(getAbsoluteRect(el));
-}
-
-/**
- * Calculate distance from a point to the center of an element
- */
-export function calcDistanceFromPointToCenter(point: Point, el: HTMLElement | ChildNode): number {
-    // callers pass the dnd zone's children and the phantom, which are HTMLElements
-    const centerOfEl = findCenterOfElement(el as HTMLElement);
-    return calcDistance(point, centerOfEl);
 }
 
 /**
@@ -161,7 +140,7 @@ export function isElementOffDocument(el: HTMLElement): boolean {
  * the body excluded, closest first, with their current rects. getVisibleRectRecursive clips an element by the clips of
  * its parent.
  */
-export function getScrollClips(from: Element | null): ScrollClip[] {
+function getScrollClips(from: Element | null): ScrollClip[] {
     const clips: ScrollClip[] = [];
     let parent = from;
     while (parent && parent !== parent.ownerDocument.body) {
@@ -189,13 +168,9 @@ export function getScrollClips(from: Element | null): ScrollClip[] {
  * "hidden because off-screen".
  *
  * @param element - The DOM element to measure.
- * @param clips - the scroll clips of the element's ancestors, measured when left out
  * @returns An object describing the visible rectangle in viewport coordinates.
  */
-function getVisibleRectRecursive(
-    element: HTMLElement,
-    clips: readonly ScrollClip[] = getScrollClips(element.parentElement),
-): VisibleRect {
+function getVisibleRectRecursive(element: HTMLElement): VisibleRect {
     // original rect of the element (can be off-screen)
     const rect = element.getBoundingClientRect();
 
@@ -211,7 +186,7 @@ function getVisibleRectRecursive(
     let wasClippedByScrollX = false;
 
     // clip ONLY by scrollable ancestors, from the closest one up
-    for (const { rect: parentRect, clipsY, clipsX } of clips) {
+    for (const { rect: parentRect, clipsY, clipsX } of getScrollClips(element.parentElement)) {
         if (clipsY) {
             // if we actually shrink, mark it
             const newTop = Math.max(visibleRect.top, parentRect.top);

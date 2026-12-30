@@ -1,3 +1,4 @@
+import { boundDragHandles } from "./helpers/boundDragHandles";
 import {
     decrementActiveDropZoneCount,
     incrementActiveDropZoneCount,
@@ -178,7 +179,15 @@ function watchDraggedElement(): void {
         multiScrollIfNeeded: () => multiScroller?.multiScrollIfNeeded() ?? false,
         destroy: () => multiScroller?.destroy(),
     };
-    observe(draggedEl!, watchedDropZones, getObservationIntervalMs(), currentMultiScroller, getReferencePoint);
+    observe(
+        draggedEl!,
+        watchedDropZones,
+        getObservationIntervalMs(),
+        currentMultiScroller,
+        getReferencePoint,
+        // a zone nested in the dragged item is destroyed at once, even mid-drag, and stays watched without a config (#5)
+        (dz) => dz === originDropZone || !dzToConfig.get(dz)?.dropFromOthersDisabled,
+    );
 }
 // it is important that we don't have an interval that is faster than the flip duration because it can cause elements to jump bach and forth
 function getObservationIntervalMs(): number {
@@ -698,8 +707,10 @@ export function dndzone(node: HTMLElement, options: Options): { update(newOption
     function handleMouseDown(e: MouseOrTouchEvent): void {
         // on safari clicking on a select element doesn't fire mouseup at the end of the click and in general this makes more sense
         // the target is an element inside the draggable, value is only set on form controls
+        // a drag handle can be a form control itself: every button has a value
         if (
             e.target !== e.currentTarget &&
+            !boundDragHandles.has(e.target!) &&
             ((e.target as HTMLElement & { value?: unknown }).value !== undefined ||
                 (e.target as HTMLElement).isContentEditable)
         ) {

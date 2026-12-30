@@ -2,6 +2,7 @@ import { SOURCES, TRIGGERS, printDebug } from "../constants";
 import { isKeyboardDragTriggerKey } from "../keyboardDragTrigger";
 import { createZone, readOptions, updateOnceRendered, UPDATE_VALIDATED, type Zone } from "../action";
 import { createStore } from "./simpleStore";
+import { boundDragHandles } from "../helpers/boundDragHandles";
 import { getWindowOf } from "../helpers/util";
 import { registerZoneInternalHooks } from "../helpers/dispatcher";
 import { fromAction } from "svelte/attachments";
@@ -229,6 +230,7 @@ export function attachHandle(handle: HTMLElement): () => void {
         boundState.userDragDisabled.unsubscribe(recomputeHandleState);
         boundState.keyboardDragDisabled.unsubscribe(recomputeHandleState);
         boundState.handles.delete(binding);
+        boundDragHandles.delete(handle);
         boundState = undefined;
     }
 
@@ -250,6 +252,7 @@ export function attachHandle(handle: HTMLElement): () => void {
                 isItemsDragDisabled.subscribe(recomputeHandleState);
             }
             state.handles.add(binding);
+            boundDragHandles.add(handle);
             // subscribe runs recomputeHandleState, so the handle shows its new zone's state at once
             state.userDragDisabled.subscribe(recomputeHandleState);
             state.keyboardDragDisabled.subscribe(recomputeHandleState);
