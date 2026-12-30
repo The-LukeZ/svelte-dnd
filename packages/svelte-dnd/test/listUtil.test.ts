@@ -272,6 +272,108 @@ describe("listUtil", () => {
                 expect(at(10, 80)).to.equal(3);
                 expect(containerEl.children.length, "leaves no element behind").to.equal(3);
             });
+            describe("with an item that spans two rows", () => {
+                // a is on the left of both rows, b and c in the first row, d and e in the second
+                const names = ["a", "b", "c", "d", "e"];
+                function buildGrid(order = names) {
+                    const at = build(
+                        order.map((name) => [name, 100, name === "a" ? 200 : 100]),
+                        {
+                            display: "grid",
+                            alignContent: "start",
+                            gridTemplateColumns: "repeat(3, 100px)",
+                            width: "300px",
+                        },
+                    );
+                    containerEl.querySelector<HTMLElement>("#a")!.style.gridRow = "span 2";
+                    return at;
+                }
+                it("compares only the items of the row the point is in", () => {
+                    const at = buildGrid();
+                    expect(at(180, 50), "right half of b").to.equal(2);
+                    expect(at(120, 50), "left half of b").to.equal(1);
+                    expect(at(120, 150), "left half of d").to.equal(3);
+                    expect(at(280, 150), "right half of e").to.equal(5);
+                    expect(at(20, 150), "left half of a").to.equal(0);
+                    expect(at(80, 150), "right half of a").to.equal(1);
+                });
+                it("finds the row in the gap between two items", () => {
+                    const at = buildGrid();
+                    containerEl.style.columnGap = "20px";
+                    // the gap between d (120 to 220px) and e (240 to 340px)
+                    containerEl.style.width = "340px";
+                    expect(at(230, 150)).to.equal(4);
+                    expect(at(230, 50)).to.equal(2);
+                });
+                it("stays where it is while the point does not move", () => {
+                    const at = buildGrid(["a", "b", "shadow", "c", "d"]);
+                    for (const [x, y] of [
+                        [180, 50],
+                        [120, 150],
+                        [280, 50],
+                        [250, 150],
+                    ]) {
+                        const first = at(x, y);
+                        expect([at(x, y), at(x, y)], `at ${x}, ${y}`).to.deep.equal([first, first]);
+                    }
+                });
+                it("starts a new row when the next item is below the previous one", () => {
+                    const at = build(
+                        [
+                            ["a", 100, 200],
+                            ["b", 100, 100],
+                            ["c", 100, 100],
+                        ],
+                        {
+                            display: "grid",
+                            alignContent: "start",
+                            gridTemplateColumns: "repeat(2, 100px)",
+                            width: "200px",
+                        },
+                    );
+                    containerEl.querySelector<HTMLElement>("#a")!.style.gridRow = "span 2";
+                    expect(at(180, 50), "right half of b").to.equal(2);
+                    expect(at(120, 150), "left half of c").to.equal(2);
+                    expect(at(180, 150), "right half of c").to.equal(3);
+                });
+            });
+            describe("with a child that is not rendered", () => {
+                function hide(name: string) {
+                    containerEl.querySelector<HTMLElement>(`#${name}`)!.style.display = "none";
+                }
+                const sizes = (...names: string[]): [string, number, number][] => names.map((name) => [name, 50, 50]);
+                it("reaches the positions after it, and counts it in the index", () => {
+                    const at = build(sizes("a", "hidden", "b", "c"), {});
+                    hide("hidden");
+                    // rendered: a (0 to 50px), b (50 to 100px), c (100 to 150px)
+                    expect([10, 80, 120, 140].map((y) => at(5, y))).to.deep.equal([0, 3, 3, 4]);
+                });
+                it("does the same in wrapping rows", () => {
+                    const at = build(sizes("a", "hidden", "b", "c", "d"), wrapped);
+                    hide("hidden");
+                    expect(at(80, 25), "right half of b").to.equal(3);
+                    expect(at(40, 75), "right half of d").to.equal(5);
+                });
+                it("keeps the shadow element on its side of it", () => {
+                    const before = build(sizes("a", "shadow", "hidden", "b"), {});
+                    hide("hidden");
+                    expect(before(5, 75)).to.equal(1);
+                    const after = build(sizes("a", "hidden", "shadow", "b"), {});
+                    hide("hidden");
+                    expect(after(5, 75)).to.equal(2);
+                });
+                it("finds the slot that would start a new row after a hidden last child", () => {
+                    const at = build(sizes("a", "b", "c", "hidden"), wrapped);
+                    hide("hidden");
+                    expect(at(10, 80)).to.equal(4);
+                    expect(containerEl.children.length, "leaves no element behind").to.equal(4);
+                });
+                it("treats a zone without rendered children as empty", () => {
+                    const at = build(sizes("hidden"), {});
+                    hide("hidden");
+                    expect(at(10, 80)).to.equal(1);
+                });
+            });
             it("finds the column first in wrapping columns, then compares vertically", () => {
                 const at = build(
                     ["shadow", "a", "b", "c", "d"].map((name) => [name, 50, 50]),

@@ -223,6 +223,34 @@ describe("keyboard arrow ownership", () => {
         });
     });
 
+    ([{ dragDisabled: true }, { keyboardDragDisabled: true }] as const).forEach((lock) => {
+        it(`does not drag the outer item from a <button> handle of a nested zone with ${JSON.stringify(lock)}`, () => {
+            const outer = list(document, { label: "Outer", names: ["o"], dropAnimationDisabled: true });
+            const inner = document.createElement("div");
+            const item = document.createElement("div");
+            const handle = document.createElement("button");
+            handle.style.padding = "10px";
+            item.appendChild(handle);
+            inner.appendChild(item);
+            outer.element("o").appendChild(inner);
+            const innerAction = createHandleZone(inner, { items: [{ id: "i" }], type: "inner", ...lock });
+            const detachHandle = attachHandle(handle);
+            cleanups.push(() => {
+                innerAction.destroy();
+                detachHandle();
+            });
+            expect(press(handle, "Enter").defaultPrevented).to.equal(false);
+            expect(outer.events).to.deep.equal([]);
+            if ("dragDisabled" in lock) {
+                const { left, top } = handle.getBoundingClientRect();
+                handle.dispatchEvent(mouse(window, "mousedown", left + 2, top + 2));
+                window.dispatchEvent(mouse(window, "mousemove", left + 2, top + 12));
+                window.dispatchEvent(mouse(window, "mouseup", left + 2, top + 12));
+                expect(outer.events).to.deep.equal([]);
+            }
+        });
+    });
+
     ["button", "input"].forEach((kind) => {
         it(`leaves the trigger keys to a nested <${kind}> in a zone without handles`, () => {
             const source = list(document, { label: "Source", names: ["a", "b"] });

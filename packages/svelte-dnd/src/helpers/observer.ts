@@ -21,9 +21,15 @@ let addToCurrentObservation: ((dz: HTMLElement, intervalMs: number) => void) | u
 // Tells the observation in progress that something other than its multiScroller scrolled, such as the wheel
 let markCurrentObservationScrolled: (() => void) | undefined;
 
+function isSamePoint(a: Point, b: Point | undefined): boolean {
+    return !!b && a.x === b.x && a.y === b.y;
+}
+
 /**
  * Tracks the dragged elements and performs the side effects when it is dragged over a drop zone (basically dispatching custom-events scrolling)
  * @param getReferencePoint - Function that returns the reference point for detection (cursor or element center)
+ * @param getPointerPosition - the pointer in document coordinates. While it stays still, only the index within the
+ * current zone can change.
  * @param canDropInto - whether a zone accepts the dragged element now. It is asked on every tick, because the answer can
  * change mid-drag. A zone that does not is passed over, so a zone around it can take the element.
  */
@@ -33,13 +39,17 @@ export function observe(
     intervalMs: number | undefined = INTERVAL_MS,
     multiScroller: MultiScroller,
     getReferencePoint: () => Point,
+    getPointerPosition: () => Point,
     canDropInto: (dz: HTMLElement) => boolean,
 ): void {
     // initialization
     let lastDropZoneFound: HTMLElement | undefined;
     let lastIndexFound: number | undefined;
     let lastIsDraggedInADropZone = false;
-    let lastCentrePositionOfDragged: Point | undefined;
+    let lastReferencePoint: Point | undefined;
+    let lastPointerPosition: Point | undefined;
+    // the indexes the dragged element had in its zone since the pointer last moved
+    const indexesUnderStillPointer = new Set<number>();
     let isScrolledElsewhere = false;
     let lastCandidates: HTMLElement[] = [];
     const win = getWindowOf(draggedEl);
@@ -54,17 +64,33 @@ export function observe(
         dropZonesFromDeepToShallow.push(dz);
         dropZonesFromDeepToShallow.sort((dz1, dz2) => getDepth(dz2) - getDepth(dz1));
         // the next tick decides again even if the dragged element has not moved: the zone may be under it already
-        lastCentrePositionOfDragged = undefined;
+        lastPointerPosition = undefined;
     };
     markCurrentObservationScrolled = () => {
         isScrolledElsewhere = true;
     };
 
     /**
+     * Follows the dragged element's centre while the pointer stays still. The centre moves then because the element
+     * morphs into the size of the zone it is in. The obvious way, a full decision, can put the centre back over the zone
+     * the element came from, where it morphs back: the two zones then play ping-pong and nobody ever wins. So it stays in
+     * its zone, and takes no index twice, because the size can depend on the index as well.
+     */
+    function followMorph(referencePoint: Point): void {
+        if (!lastDropZoneFound) return;
+        const indexObj = findWouldBeIndex(referencePoint, lastDropZoneFound);
+        if (!indexObj || indexesUnderStillPointer.has(indexObj.index)) return;
+        dispatchDraggedElementIsOverIndex(lastDropZoneFound, indexObj, draggedEl);
+        lastIndexFound = indexObj.index;
+        indexesUnderStillPointer.add(indexObj.index);
+    }
+
+    /**
      * The main function in this module. Tracks where everything is/ should be a take the actions
      */
     function andNow(): void {
         const referencePoint = getReferencePoint();
+        const pointerPosition = getPointerPosition();
         // a scroll moves the items under a pointer that stays still, so it is decided like an auto scroll
         const scrolled = multiScroller.multiScrollIfNeeded() || isScrolledElsewhere;
         isScrolledElsewhere = false;
@@ -73,13 +99,12 @@ export function observe(
             candidates.length !== lastCandidates.length || candidates.some((dz, i) => dz !== lastCandidates[i]);
         lastCandidates = candidates;
         // nothing to decide again while the element stays where it is. A small move counts: it can cross an item's middle.
-        if (
-            !scrolled &&
-            !candidatesChanged &&
-            lastCentrePositionOfDragged &&
-            lastCentrePositionOfDragged.x === referencePoint.x &&
-            lastCentrePositionOfDragged.y === referencePoint.y
-        ) {
+        if (!scrolled && !candidatesChanged && isSamePoint(pointerPosition, lastPointerPosition)) {
+            if (!isSamePoint(referencePoint, lastReferencePoint)) {
+                lastReferencePoint = referencePoint;
+                followMorph(referencePoint);
+                if (currentObservation !== observation) return;
+            }
             next = setTimeoutIn(win, andNow, intervalMs);
             return;
         }
@@ -89,7 +114,8 @@ export function observe(
             return;
         }
 
-        lastCentrePositionOfDragged = referencePoint;
+        lastReferencePoint = referencePoint;
+        lastPointerPosition = pointerPosition;
         // this is a simple algorithm, potential improvement: first look at lastDropZoneFound
         let isDraggedInADropZone = false;
         for (const dz of candidates) {
@@ -124,6 +150,8 @@ export function observe(
             lastIsDraggedInADropZone = true;
         }
         if (currentObservation !== observation) return;
+        indexesUnderStillPointer.clear();
+        if (lastIndexFound !== undefined) indexesUnderStillPointer.add(lastIndexFound);
         next = setTimeoutIn(win, andNow, intervalMs);
     }
     andNow();

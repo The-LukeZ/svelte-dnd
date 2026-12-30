@@ -317,6 +317,65 @@ describe("drop-target eligibility", () => {
         });
     });
 
+    describe("detection by the centre of the dragged element, which morphs", () => {
+        /** Moves the pointer by whole steps, so the centre of the dragged element ends up at the given y */
+        async function drag(source: ReturnType<typeof createList>, grabAt: number, centreY: number): Promise<void> {
+            const el = source.element("a");
+            const { left, top, height } = el.getBoundingClientRect();
+            const [x, y] = [left + 10, top + grabAt];
+            el.dispatchEvent(mouse(window, "mousedown", x, y));
+            cleanups.push(() => window.dispatchEvent(mouse(window, "mouseup", x, y)));
+            window.dispatchEvent(mouse(window, "mousemove", x, y + 4));
+            await sleepIn(window, 60);
+            window.dispatchEvent(mouse(window, "mousemove", x, y + centreY - (top + height / 2)));
+        }
+        function itemHeight(label: string, css: string): void {
+            const sheet = document.createElement("style");
+            sheet.textContent = `[aria-label="${label}"] > * { ${css} }`;
+            document.head.appendChild(sheet);
+            cleanups.push(() => sheet.remove());
+        }
+
+        it("does not alternate between two zones under a still pointer", async () => {
+            const source = list(document, { label: "Source", names: ["a", "s"], dropAnimationDisabled: true });
+            const target = list(document, { label: "Target", names: ["b", "c"], dropAnimationDisabled: true });
+            itemHeight("Target", "height: 46px !important");
+            // 3px into the target. The morph to 46px moves the centre up by about 7px, back over the source.
+            await drag(source, 28, target.zone.getBoundingClientRect().top + 3);
+            await sleepIn(window, 60);
+            expect(target.names()).to.deep.equal(["a", "b", "c"]);
+            const eventCount = source.events.length + target.events.length;
+            await sleepIn(window, 600);
+            expect(source.events.length + target.events.length).to.equal(eventCount);
+            expect(target.names()).to.deep.equal(["a", "b", "c"]);
+        });
+
+        it("follows the centre within the zone while the element morphs", async () => {
+            const source = list(document, { label: "Source", names: ["a", "s"], dropAnimationDisabled: true });
+            itemHeight("Source", "height: 200px !important");
+            const target = list(document, { label: "Target", names: ["b", "c", "d"], dropAnimationDisabled: true });
+            // grabbed at the bottom edge, so the morph to 30px moves the centre down by about 85px, to the middle of c
+            await drag(source, 198, target.zone.getBoundingClientRect().top + 3);
+            await sleepIn(window, 600);
+            expect(target.events[0].detail.items.map(({ name }) => name)).to.deep.equal(["a", "b", "c", "d"]);
+            expect(target.names()).to.deep.equal(["b", "c", "a", "d"]);
+        });
+
+        it("settles when the size depends on the position", async () => {
+            const source = list(document, { label: "Source", names: ["a", "b"], dropAnimationDisabled: true });
+            itemHeight("Source", "height: 60px !important");
+            itemHeight("Source", '&[aria-label="a"] { height: 200px !important }');
+            itemHeight("Source", "&:first-child { height: 30px !important }");
+            // the pointer is at 90px. The element is small in the first place, with its centre at about 77px, past b. It is
+            // large in the second place, with its centre at about 5px, above b.
+            await drag(source, 28, source.zone.getBoundingClientRect().top + 77);
+            await sleepIn(window, 800);
+            const eventCount = source.events.length;
+            await sleepIn(window, 800);
+            expect(source.events.length).to.equal(eventCount);
+        });
+    });
+
     it("reconciles an empty target in the drag's own iframe", () => {
         const { doc } = frame();
         const source = list(doc, { label: "Source", names: ["a"], dropAnimationDisabled: true });

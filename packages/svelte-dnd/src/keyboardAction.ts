@@ -423,7 +423,7 @@ export function dndzone(node: HTMLElement, options: Options): { update(newOption
                         (e.target as HTMLElement).isContentEditable) &&
                     !allDragTargets.has(e.target as HTMLElement) &&
                     // a drag handle can be such an element itself, for example a button
-                    !boundDragHandles.has(e.target!)
+                    boundDragHandles.get(e.target!) !== node
                 ) {
                     return;
                 }
