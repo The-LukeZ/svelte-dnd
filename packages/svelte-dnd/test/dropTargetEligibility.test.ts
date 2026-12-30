@@ -266,26 +266,57 @@ describe("drop-target eligibility", () => {
         });
 
         [true, false].forEach((surrounded) => {
-            it(`hands over an item it holds when it gets disabled under a still pointer (${surrounded ? "nested" : "not nested"})`, async () => {
+            it(`keeps an item it holds when it gets disabled (${surrounded ? "nested" : "not nested"})`, async () => {
                 const source = list(document, { label: "Source", names: ["a", "s"], ...pointer });
-                const { outer, nested } = surrounded
-                    ? board(false)
-                    : { outer: undefined, nested: list(document, { label: "Target", names: ["n"], ...pointer }) };
+                const nested = surrounded
+                    ? board(false).nested
+                    : list(document, { label: "Target", names: ["n"], ...pointer });
                 const disable = disableLater(nested);
                 await pickUp(source.element("a"));
                 await hover(...pointOn(nested.element("n")));
                 expect(nested.names(), "before it is disabled").to.include("a");
                 disable();
                 await sleepIn(window, 100);
-                expect(nested.names(), "after it is disabled").to.deep.equal(["n"]);
                 drop();
-                expect(nested.names()).to.deep.equal(["n"]);
-                if (outer) {
-                    expect(outer.names()).to.have.members(["o", "a"]);
-                    expect(source.names()).to.deep.equal(["s"]);
-                } else {
-                    expect(source.names()).to.deep.equal(["a", "s"]);
-                }
+                expect(nested.names()).to.have.members(["n", "a"]);
+                expect(source.names()).to.deep.equal(["s"]);
+            });
+        });
+
+        describe("that disables itself at a number of items, the placeholder included", () => {
+            function limited() {
+                const source = list(document, { label: "Source", names: ["a", "s"], ...pointer });
+                const target = list(document, { label: "Target", names: ["b", "c"], ...pointer });
+                const { update: updateAction } = target.action;
+                target.action.update = (options) =>
+                    updateAction({ ...options, dropFromOthersDisabled: options.items.length >= 3 });
+                return { source, target };
+            }
+
+            it("takes the item once, lets it move within the zone, and takes the drop", async () => {
+                const { source, target } = limited();
+                await pickUp(source.element("a"));
+                await hover(...pointOn(target.element("b")));
+                await sleepIn(window, 300);
+                expect(target.triggers).to.deep.equal([TRIGGERS.DRAGGED_ENTERED]);
+                expect(target.names()).to.deep.equal(["a", "b", "c"]);
+                const { left, bottom } = target.element("c").getBoundingClientRect();
+                await hover(left + 10, bottom - 3);
+                expect(target.names()).to.deep.equal(["b", "c", "a"]);
+                drop();
+                expect(target.names()).to.deep.equal(["b", "c", "a"]);
+                expect(source.names()).to.deep.equal(["s"]);
+            });
+
+            it("lets the item leave and come back", async () => {
+                const { source, target } = limited();
+                await pickUp(source.element("a"));
+                await hover(...pointOn(target.element("b")));
+                await hover(...pointOn(source.zone));
+                expect(target.names()).to.deep.equal(["b", "c"]);
+                expect(source.names()).to.deep.equal(["a", "s"]);
+                await hover(...pointOn(target.element("b")));
+                expect(target.names()).to.deep.equal(["a", "b", "c"]);
             });
         });
 

@@ -185,8 +185,9 @@ function watchDraggedElement(): void {
         currentMultiScroller,
         getReferencePoint,
         getPointerPosition,
-        // a zone nested in the dragged item is destroyed at once, even mid-drag, and stays watched without a config (#5)
-        (dz) => dz === originDropZone || !dzToConfig.get(dz)?.dropFromOthersDisabled,
+        // A zone keeps the item it holds even if it gets disabled: a limit on its number of items counts the shadow item.
+        // A zone nested in the dragged item is destroyed at once, even mid-drag, and stays watched without a config (#5)
+        (dz) => dz === originDropZone || dz === shadowElDropZone || !dzToConfig.get(dz)?.dropFromOthersDisabled,
     );
 }
 // it is important that we don't have an interval that is faster than the flip duration because it can cause elements to jump bach and forth
@@ -357,7 +358,7 @@ function handleDraggedIsOverIndex(e: DropZoneEvent<DraggedOverDetail>): void {
     if (!config) return;
     // the drag globals are set from handleMouseDown and handleDragStart for the whole drag
     const { items: originalItems, dropFromOthersDisabled } = config;
-    if (dropFromOthersDisabled && e.currentTarget !== originDropZone) {
+    if (dropFromOthersDisabled && e.currentTarget !== originDropZone && e.currentTarget !== shadowElDropZone) {
         printDebug(() => "drop is currently disabled");
         return;
     }

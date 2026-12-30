@@ -61,7 +61,7 @@ A zone can sit inside an item of another zone. A board is the usual case: the bo
 
 Without a `type`, every zone shares one, so a card could be dropped between the columns and a column inside another column. Give each level its own type, here `"column"` and `"card"`. Items in zones of one type are expected to have the same shape, see [zone types](/docs/how-it-works#zone-types).
 
-When nested zones do share a type, the innermost zone under the pointer takes the item. A nested zone with `dropFromOthersDisabled` is passed over for items from other zones, so the zone around it takes them.
+When nested zones do share a type, the innermost zone under the pointer takes the item. A nested zone with `dropFromOthersDisabled` is passed over for items from other zones, so the zone around it takes them. A zone that gets disabled while the item is over it keeps the item until it leaves.
 
 ## Update the nested list in place
 
