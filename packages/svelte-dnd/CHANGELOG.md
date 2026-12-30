@@ -1,5 +1,19 @@
 # @lukez/svelte-dnd
 
+## 1.1.1
+
+### Patch Changes
+
+- 52c1809: A `<button>` works as a `dragHandle`. Before, the keyboard could not start a drag from it, and the pointer only could from an element inside it, such as an icon, not from the button itself. Other buttons, links and form controls inside an item still keep their clicks and keys.
+- 52c1809: A zone with `dropFromOthersDisabled` no longer catches the pointer for items from other zones. When it is nested in an item of another zone of the same type, the surrounding zone now takes the item. Before, the item went back to its origin. Without a surrounding zone it still does.
+  
+  A zone that gets disabled while the item is over it keeps the item until it leaves, and the item can now move within the zone. A limit such as `dropFromOthersDisabled: items.length >= 3` disables the zone that way, because the placeholder counts as an item.
+- 52c1809: A pointer drag moves the placeholder past an item once the detection point crosses the item's middle, in both directions. Before, the placeholder jumped past a tall item as soon as the point touched its edge, and stayed there until the point had crossed almost the whole item on the way back. Lists that wrap into rows compare the row first, then the middles within it. This also applies when an item enters a zone: over the second half of an item, it now lands after that item instead of before it.
+  
+  Moves smaller than 10px are no longer ignored, and an item that enters a zone is no longer stuck when it moves on to the index it had in the zone before.
+  
+  An item that changes size to match its new zone no longer jumps back and forth between two zones while the pointer stays still.
+
 ## 1.1.0
 
 ### Minor Changes
