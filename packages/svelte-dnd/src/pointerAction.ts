@@ -1,3 +1,4 @@
+import { boundDragHandles } from "./helpers/boundDragHandles";
 import {
     decrementActiveDropZoneCount,
     incrementActiveDropZoneCount,
@@ -165,20 +166,29 @@ function watchDraggedElement(): void {
     dragWindow!.addEventListener(DRAGGED_LEFT_DOCUMENT_EVENT_NAME, handleDrop);
 
     multiScroller = createMultiScroller(watchedDropZones, getScrollPointerPosition);
+    // in document coordinates. currentMousePosition is set from the mousedown on for the whole drag
+    const getPointerPosition = (): Point => {
+        const position = getLockedMousePosition();
+        return { x: position.x + dragWindow!.scrollX, y: position.y + dragWindow!.scrollY };
+    };
     // Returns reference point in document coordinates - either cursor position or element center
-    // currentMousePosition is set from the mousedown on for the whole drag
-    const getReferencePoint = useCursorForDetectionActive
-        ? () => {
-              const position = getLockedMousePosition();
-              return { x: position.x + dragWindow!.scrollX, y: position.y + dragWindow!.scrollY };
-          }
-        : () => findCenterOfElement(draggedEl!);
+    const getReferencePoint = useCursorForDetectionActive ? getPointerPosition : () => findCenterOfElement(draggedEl!);
     // the observation goes through the current multiScroller, which watchDropZoneAddedMidDrag replaces
     const currentMultiScroller: MultiScroller = {
         multiScrollIfNeeded: () => multiScroller?.multiScrollIfNeeded() ?? false,
         destroy: () => multiScroller?.destroy(),
     };
-    observe(draggedEl!, watchedDropZones, getObservationIntervalMs(), currentMultiScroller, getReferencePoint);
+    observe(
+        draggedEl!,
+        watchedDropZones,
+        getObservationIntervalMs(),
+        currentMultiScroller,
+        getReferencePoint,
+        getPointerPosition,
+        // A zone keeps the item it holds even if it gets disabled: a limit on its number of items counts the shadow item.
+        // A zone nested in the dragged item is destroyed at once, even mid-drag, and stays watched without a config (#5)
+        (dz) => dz === originDropZone || dz === shadowElDropZone || !dzToConfig.get(dz)?.dropFromOthersDisabled,
+    );
 }
 // it is important that we don't have an interval that is faster than the flip duration because it can cause elements to jump bach and forth
 function getObservationIntervalMs(): number {
@@ -348,7 +358,7 @@ function handleDraggedIsOverIndex(e: DropZoneEvent<DraggedOverDetail>): void {
     if (!config) return;
     // the drag globals are set from handleMouseDown and handleDragStart for the whole drag
     const { items: originalItems, dropFromOthersDisabled } = config;
-    if (dropFromOthersDisabled && e.currentTarget !== originDropZone) {
+    if (dropFromOthersDisabled && e.currentTarget !== originDropZone && e.currentTarget !== shadowElDropZone) {
         printDebug(() => "drop is currently disabled");
         return;
     }
@@ -698,8 +708,10 @@ export function dndzone(node: HTMLElement, options: Options): { update(newOption
     function handleMouseDown(e: MouseOrTouchEvent): void {
         // on safari clicking on a select element doesn't fire mouseup at the end of the click and in general this makes more sense
         // the target is an element inside the draggable, value is only set on form controls
+        // a drag handle can be a form control itself: every button has a value
         if (
             e.target !== e.currentTarget &&
+            boundDragHandles.get(e.target!) !== node &&
             ((e.target as HTMLElement & { value?: unknown }).value !== undefined ||
                 (e.target as HTMLElement).isContentEditable)
         ) {

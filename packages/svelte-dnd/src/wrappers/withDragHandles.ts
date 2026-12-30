@@ -2,6 +2,7 @@ import { SOURCES, TRIGGERS, printDebug } from "../constants";
 import { isKeyboardDragTriggerKey } from "../keyboardDragTrigger";
 import { createZone, readOptions, updateOnceRendered, UPDATE_VALIDATED, type Zone } from "../action";
 import { createStore } from "./simpleStore";
+import { boundDragHandles } from "../helpers/boundDragHandles";
 import { getWindowOf } from "../helpers/util";
 import { registerZoneInternalHooks } from "../helpers/dispatcher";
 import { fromAction } from "svelte/attachments";
@@ -14,6 +15,7 @@ type Store<T> = ReturnType<typeof createStore<T>>;
 const HANDLE_ZONE_ATTRIBUTE = "data-dnd-handle-zone";
 
 interface HandleZoneState {
+    node: HTMLElement;
     /** the zone's dragDisabled option */
     userDragDisabled: Store<boolean>;
     /** the zone's keyboardDragDisabled option */
@@ -79,6 +81,7 @@ function adoptHandles(node: HTMLElement, state: HandleZoneState): void {
  */
 export function createHandleZone<T extends object>(node: HTMLElement, options: Options<T>): Zone<T> {
     const state: HandleZoneState = {
+        node,
         userDragDisabled: createStore(options?.dragDisabled ?? false),
         keyboardDragDisabled: createStore(options?.keyboardDragDisabled ?? false),
         handles: new Set(),
@@ -229,6 +232,7 @@ export function attachHandle(handle: HTMLElement): () => void {
         boundState.userDragDisabled.unsubscribe(recomputeHandleState);
         boundState.keyboardDragDisabled.unsubscribe(recomputeHandleState);
         boundState.handles.delete(binding);
+        boundDragHandles.delete(handle);
         boundState = undefined;
     }
 
@@ -250,6 +254,7 @@ export function attachHandle(handle: HTMLElement): () => void {
                 isItemsDragDisabled.subscribe(recomputeHandleState);
             }
             state.handles.add(binding);
+            boundDragHandles.set(handle, state.node);
             // subscribe runs recomputeHandleState, so the handle shows its new zone's state at once
             state.userDragDisabled.subscribe(recomputeHandleState);
             state.keyboardDragDisabled.subscribe(recomputeHandleState);
